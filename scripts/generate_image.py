@@ -180,6 +180,118 @@ class AnthropicImageGenerator(ImageGenerator):
         return f"请使用Claude原生能力生成图片: {prompt}"
 
 
+class DoubaoImageGenerator(ImageGenerator):
+    """豆包即梦（火山引擎）图片生成器"""
+    
+    # 火山引擎图片生成API端点（正确路径）
+    BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
+    IMAGES_ENDPOINT = "/images/generations"
+    
+    # 可用的图片生成模型
+    IMAGE_MODELS = {
+        "seedream-5-0": "doubao-seedream-5-0-260128",
+        "seedream-4-5": "doubao-seedream-4-5-251128",
+        "seedream-4-0": "doubao-seedream-4-0-250828",
+        "seedream-3-0": "doubao-seedream-3-0-t2i-250415",
+    }
+    
+    def _get_api_key(self) -> str:
+        api_key = os.environ.get('ARK_API_KEY') or os.environ.get('DOUBAO_API_KEY')
+        if not api_key:
+            raise ValueError("请设置环境变量 ARK_API_KEY 或 DOUBAO_API_KEY")
+        return api_key
+    
+    def _validate_size(self, size: str) -> str:
+        """验证并调整图片尺寸（至少需要 3686400 像素）"""
+        if not size:
+            return "2048x2048"
+        
+        if "x" in size:
+            try:
+                w, h = map(int, size.split("x"))
+                pixels = w * h
+                if pixels < 3686400:
+                    print(f"⚠️ 尺寸 {size} 像素不足，已自动调整为 2048x2048")
+                    return "2048x2048"
+            except:
+                pass
+        return size
+    
+    def generate(self, prompt: str, output_path: str, **kwargs) -> str:
+        """
+        使用火山引擎 Seedream 图片生成API
+        
+        参考: https://www.volcengine.com/docs/82379/1541523
+        
+        模型选项:
+        - seedream-5-0: Seedream 5.0 (默认)
+        - seedream-4-5: Seedream 4.5
+        - seedream-4-0: Seedream 4.0
+        - seedream-3-0: Seedream 3.0
+        
+        尺寸要求: 至少 3686400 像素（约 1920x1920）
+        """
+        model_name = kwargs.get("model", "seedream-5-0")
+        model_id = self.IMAGE_MODELS.get(model_name, model_name)
+        
+        # 正确的 API 端点
+        url = f"{self.BASE_URL}{self.IMAGES_ENDPOINT}"
+        
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}"
+        }
+        
+        # 验证尺寸
+        size = self._validate_size(kwargs.get("size", "2048x2048"))
+        
+        data = {
+            "model": model_id,
+            "prompt": prompt,
+            "size": size,
+            "output_format": kwargs.get("format", "png"),
+            "response_format": "url",
+            "watermark": kwargs.get("watermark", False)
+        }
+            
+        proxies = self._get_proxies(kwargs.get("proxy"))
+
+        try:
+            print(f"🎨 使用火山引擎 {model_name} ({model_id}) 生成图片...")
+            print(f"📐 尺寸: {size}")
+            
+            response = requests.post(url, json=data, headers=headers, proxies=proxies, timeout=180)
+            
+            if response.status_code != 200:
+                print(f"响应状态: {response.status_code}")
+                print(f"响应内容: {response.text[:500]}")
+            
+            response.raise_for_status()
+            result = response.json()
+            
+            if "error" in result:
+                raise RuntimeError(f"API错误: {result['error']}")
+            
+            if "data" in result and len(result["data"]) > 0:
+                image_url = result["data"][0].get("url")
+                
+                if image_url:
+                    print("📥 下载图片中...")
+                    img_response = requests.get(image_url, proxies=proxies, timeout=60)
+                    img_response.raise_for_status()
+                    
+                    with open(output_path, 'wb') as f:
+                        f.write(img_response.content)
+                    return output_path
+            
+            raise ValueError(f"API返回数据格式异常: {result}")
+            
+        except requests.exceptions.RequestException as e:
+            raise RuntimeError(f"火山引擎API调用失败: {str(e)}")
+        except Exception as e:
+            raise RuntimeError(f"图片生成失败: {str(e)}")
+
+
 # API映射
 API_GENERATORS = {
     "gemini": GeminiImageGenerator,
@@ -188,6 +300,9 @@ API_GENERATORS = {
     "openai": DALLEImageGenerator,  # 别名
     "anthropic": AnthropicImageGenerator,
     "claude": AnthropicImageGenerator,  # 别名
+    "doubao": DoubaoImageGenerator,  # 豆包即梦/火山引擎
+    "volcengine": DoubaoImageGenerator,  # 别名
+    "seedream": DoubaoImageGenerator,  # 别名
 }
 
 
@@ -207,7 +322,7 @@ def main():
         "--api",
         choices=list(API_GENERATORS.keys()),
         default="gemini",
-        help="使用的API (默认: gemini)"
+        help="使用的API (默认: gemini). 支持: gemini, dalle, doubao(豆包即梦/火山引擎)"
     )
     
     parser.add_argument(
@@ -239,6 +354,11 @@ def main():
         help="代理地址 (如: http://127.0.0.1:7890 或 socks5://127.0.0.1:1080)"
     )
 
+    parser.add_argument(
+        "--model",
+        help="图片生成模型 (豆包: seedream-5-0, seedream-4-5, seedream-3-0)"
+    )
+
     args = parser.parse_args()
     
     # 创建输出目录
@@ -265,6 +385,13 @@ def main():
             if args.size:
                 kwargs["size"] = args.size
             kwargs["quality"] = args.quality
+        
+        # 豆包/火山引擎模型参数
+        if args.api in ["doubao", "volcengine", "seedream"]:
+            if args.model:
+                kwargs["model"] = args.model
+            if args.size:
+                kwargs["size"] = args.size
         
         # 生成图片
         print(f"🎨 使用 {args.api.upper()} API生成图片...")

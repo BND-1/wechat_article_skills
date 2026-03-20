@@ -6,6 +6,8 @@ AI生成图片可以有效补充技术文章的视觉内容，特别适合创建
 
 **重要更新**：现在支持**直接调用生图API**生成真实图片并嵌入文章，而不仅仅是提供提示词！
 
+**支持的API**：Gemini Imagen、DALL-E、豆包即梦（火山引擎）
+
 ## ⚠️ 重要优化原则（2025-12-27更新）
 
 ### 1. 图片文字必须使用中文
@@ -43,7 +45,7 @@ AI生成图片可以有效补充技术文章的视觉内容，特别适合创建
 
 ### 方式一：使用脚本调用外部API
 
-使用 `scripts/generate_image.py` 脚本可以直接调用Gemini或DALL-E API：
+使用 `scripts/generate_image.py` 脚本可以直接调用 Gemini、DALL-E 或豆包（火山引擎）API：
 
 **基本用法**：
 ```bash
@@ -58,6 +60,13 @@ python scripts/generate_image.py \
   --prompt "图片描述提示词" \
   --api dalle \
   --output /home/claude/images/cover.png
+
+# 使用豆包即梦 API (火山引擎) - 推荐国内用户
+python scripts/generate_image.py \
+  --prompt "图片描述提示词" \
+  --api doubao \
+  --model seedream-5-0 \
+  --output /home/claude/images/cover.png
 ```
 
 **环境配置**：
@@ -67,6 +76,9 @@ export GEMINI_API_KEY="your-api-key"
 
 # 使用DALL-E需要设置
 export OPENAI_API_KEY="your-api-key"
+
+# 使用豆包即梦需要设置（火山引擎）
+export ARK_API_KEY="your-ark-api-key"
 ```
 
 **完整示例**：
@@ -106,6 +118,37 @@ Claude会直接生成图片，然后保存到本地并在文章中引用。
 | **Gemini Imagen** | 质量高，速度快，价格合理 | 需要Google API密钥 | 所有场景，首选 |
 | **DALL-E 3** | 质量优秀，细节丰富 | 速度较慢，价格稍高 | 需要高质量封面图 |
 | **Claude原生** | 无需外部API，方便 | 仅在claude.ai可用 | claude.ai环境 |
+| **豆包即梦 (Seedream)** | 国内访问快，中文支持好，价格实惠 | 需要火山引擎ARK API Key | 国内用户首选 |
+
+### 豆包即梦（火山引擎）特别说明
+
+**支持的模型**：
+```bash
+--model seedream-5-0      # Seedream 5.0（默认，高质量）
+--model seedream-4-5       # Seedream 4.5
+--model seedream-4-0       # Seedream 4.0
+--model seedream-3-0       # Seedream 3.0
+```
+
+**尺寸要求**：
+- 默认尺寸：2048x2048
+- 最小尺寸：1920x1920（需至少 3,686,400 像素）
+- 小尺寸会自动调整为 2048x2048
+
+**完整示例**：
+```bash
+# 使用豆包即梦生成封面图
+ARK_API_KEY="your-ark-key" python scripts/generate_image.py \
+  --prompt "OpenClaw AI agent framework cover, blue purple gradient, tech style" \
+  --api doubao \
+  --model seedream-5-0 \
+  --output /tmp/cover.png
+```
+
+**API Key 获取**：
+1. 登录 [火山引擎方舟控制台](https://www.volcengine.com/docs/82379)
+2. 进入「API Key 管理」
+3. 创建或复制 API Key
 
 ## 工作流集成
 
@@ -132,13 +175,20 @@ images_to_generate = [
 ]
 
 # 2. 批量生成图片
+# 可选API: gemini, dalle, doubao
+api_choice = "doubao"  # 国内用户推荐使用豆包
+
 for img in images_to_generate:
-    subprocess.run([
+    cmd = [
         'python', 'scripts/generate_image.py',
         '--prompt', img['prompt'],
-        '--api', 'gemini',
+        '--api', api_choice,
         '--output', img['output']
-    ])
+    ]
+    # 豆包需要指定model
+    if api_choice == "doubao":
+        cmd.extend(['--model', 'seedream-5-0'])
+    subprocess.run(cmd)
 
 # 3. 在文章中嵌入生成的图片
 article = f"""
